@@ -57,10 +57,11 @@ class App(QWidget):
         self.path.setMinimumWidth(100)
 
         self.d,self.tol,self.F=map(QLineEdit,['1.5','20','3'])
-        for w in [self.d,self.tol,self.F]:w.setMaximumWidth(85)
-        self.status=QLabel();self.status.setMinimumWidth(150);self.status.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred)
-        row(box,'板厚 (mm)',self.d,'频差容限 (kHz)',self.tol,'频率上限 (MHz)',self.F,self.status)
+        self.status=QLabel()
         self.tabs=QTabWidget();box.addWidget(self.tabs)
+        self.tabs.setCornerWidget(self.status,Qt.Corner.TopRightCorner)
+        self.tol.setToolTip('同频模态配对允许的最大频差，适用于正向与逆向设计。')
+        self.F.setToolTip('所有页面共用的频率上限。')
         self.controls=[];self.plots=[];self.tables=[];self.notes=[];self.method=[];self.forms=[]
         for i,keys in enumerate(['B J M','M N f x y','name E nu rho']):
             tab=QSplitter();self.tabs.addTab(tab,titles[i])
@@ -68,6 +69,17 @@ class App(QWidget):
             panel=QWidget();scroll.setWidget(panel);left=QVBoxLayout(panel)
             title=QLabel(['设计参数与结果','设计目标','自由边界 · 均匀各向同性板'][i])
             title.setObjectName('title');left.addWidget(title)
+            if i==2:
+                shared=QGridLayout()
+                shared.setHorizontalSpacing(8)
+                shared.setVerticalSpacing(3)
+                for col,(unit,field) in enumerate(zip(
+                        ['板厚 (mm)','频差容限 (kHz)','频率上限 (MHz)'],
+                        [self.d,self.tol,self.F])):
+                    shared.addWidget(QLabel(unit),0,col)
+                    shared.addWidget(field,1,col)
+                    shared.setColumnStretch(col,1)
+                left.addLayout(shared)
             method=combo(methods[i]);self.method.append(method);left.addWidget(method)
             if i==2:
                 self.material=combo(list(PRESETS)+list(self.custom));left.addWidget(self.material)
@@ -342,6 +354,7 @@ if __name__=='__main__':
         def fail(self,e):raise e
         App.warn=fail
         win=App()
+        assert all(win.tabs.widget(2).isAncestorOf(w) for w in (win.d,win.tol,win.F))
         assert win.src and 'A0' in win.data
         import tempfile
         win.select_modes(False)
