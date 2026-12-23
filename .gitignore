@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+build/
+dist/
+stage/
+v[0-9]*/
+*.spec
+*.log
+*.zip
+materials.json
+.env
