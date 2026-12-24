@@ -10,7 +10,7 @@ with tempfile.TemporaryDirectory() as tmp:
     ui.STORE=Path(tmp)/'materials.json'
     w=App()
     w.cpmax.setText("0")
-    assert w.tabs.count()==3 and w.tabs.currentIndex()==2
+    assert w.tabs.count()==4 and w.tabs.currentIndex()==2
     w.path.setText('nonexistent.xlsx')
     w.load(True)
     assert w.src and w.tables[2].rowCount()>0
@@ -63,6 +63,15 @@ with tempfile.TemporaryDirectory() as tmp:
                     if i==0 and j==1:
                         w.run(nearest=True)
                         assert w.tables[0].rowCount()>0
+            w.tabs.setCurrentIndex(3)
+            if w.src:
+                for mode in ['A0','S0','SH0']:
+                    w.shape_mode.setCurrentText(mode);w.shape_frequency.setText('1.0');w.run_shapes()
+                    assert w.shape_table.rowCount()>0,w.shape_note.text()
+                    assert len(w.shape_plot.listDataItems())>0
+            else:
+                w.run_shapes()
+                assert w.shape_table.rowCount()==0 and '仅适用于解析计算' in w.shape_note.text()
             print(d,name,'OK')
 
 

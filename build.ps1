@@ -1,9 +1,8 @@
 $ErrorActionPreference='Stop'
 Set-Location $PSScriptRoot
-python -m PyInstaller --noconfirm --windowed --onedir --distpath v2.6 --name EMAT-Designer --icon EMAT_icon.ico --exclude-module PySide6.QtWebEngineWidgets designer.py
+& "$PSScriptRoot\.venv\Scripts\python.exe" -m PyInstaller --noconfirm --windowed --onedir --distpath .. --name EMAT-Designer --icon EMAT_icon.ico --exclude-module PySide6.QtWebEngineWidgets designer.py
 if ($LASTEXITCODE) { throw 'Build failed' }
-Copy-Item *.xlsx,*.npz,*.ico,*.md -Destination v2.6\EMAT-Designer
-
-Copy-Item licenses -Recurse -Destination v2.6\EMAT-Designer
-
-Copy-Item modes.png -Destination v2.6\EMAT-Designer
+$target=Join-Path $PSScriptRoot '..\EMAT-Designer'
+Copy-Item *.xlsx,*.npz,*.ico,*.md -Destination $target
+Copy-Item licenses -Recurse -Destination $target
+Copy-Item modes.png -Destination $target

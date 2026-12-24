@@ -7,6 +7,7 @@ from PySide6.QtGui import QIcon,QColor
 import pyqtgraph as pg
 from engine import *
 from plate import solve,speeds,PRESETS
+from mode_shapes import displacement_shape
 
 HOME=Path(sys.executable if getattr(sys,'frozen',False) else __file__).resolve().parent
 STORE=Path(os.getenv('APPDATA',str(Path.home())))/'EMATDesigner'/'materials.json'
@@ -140,12 +141,76 @@ class App(QWidget):
             table.setAlternatingRowColors(True);table.horizontalHeader().setStretchLastSection(True)
             right.setSizes([420,300]);tab.setSizes([390,1050]);tab.setStretchFactor(1,1)
             method.currentIndexChanged.connect(self.change)
+        self.build_shape_page()
         row(box,'可选曲线文件（不参与解析求解）',self.path,button('浏览…',self.browse),button('应用文件',lambda:self.load(False,True)))
         self.tabs.currentChanged.connect(self.run)
         self.tol.editingFinished.connect(self.run)
         for w in [self.d,self.F]:w.editingFinished.connect(lambda:self.load(bool(self.src),reuse=True))
         self.load(True)
         self.tabs.setCurrentIndex(2)
+    def build_shape_page(self):
+        tab=QSplitter();self.tabs.addTab(tab,'波结构')
+        scroll=QScrollArea();scroll.setWidgetResizable(True);tab.addWidget(scroll)
+        panel=QWidget();scroll.setWidget(panel);left=QVBoxLayout(panel)
+        title=QLabel('选定频率 · 板厚方向位移');title.setObjectName('title');left.addWidget(title)
+        form=QFormLayout();left.addLayout(form)
+        self.shape_mode=combo([]);form.addRow('目标模态',self.shape_mode)
+        self.shape_frequency=QLineEdit('1.0');form.addRow('频率 (MHz)',self.shape_frequency)
+        action=button('计算并绘制波结构',self.run_shapes);action.setObjectName('primary');left.addWidget(action)
+        hint=QLabel('位移按最大绝对振幅归一化。Lamb 波显示面内 Ux 和离面 Uz；SH 波显示 Uy。同一频率存在多个交点时分别绘制。')
+        hint.setWordWrap(True);left.addWidget(hint)
+        self.shape_note=QLabel();self.shape_note.setWordWrap(True);self.shape_note.setObjectName('note');left.addWidget(self.shape_note);left.addStretch()
+        right=QSplitter(Qt.Orientation.Vertical);tab.addWidget(right)
+        self.shape_plot=pg.PlotWidget(background='w');localize_plot(self.shape_plot);right.addWidget(self.shape_plot)
+        self.shape_plot.addLegend(offset=(-10,10),colCount=2,brush='#ffffffdd',labelTextColor='#183347')
+        self.shape_plot.setLabel('bottom','归一化位移振幅');self.shape_plot.setLabel('left','厚度坐标 z (mm)')
+        self.shape_plot.showGrid(x=True,y=True,alpha=.22)
+        self.shape_table=QTableWidget();right.addWidget(self.shape_table)
+        self.shape_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.shape_table.setAlternatingRowColors(True);self.shape_table.horizontalHeader().setStretchLastSection(True)
+        right.setSizes([600,220]);tab.setSizes([390,1050]);tab.setStretchFactor(1,1)
+        self.shape_frequency.returnPressed.connect(self.run_shapes)
+    def refresh_shape_modes(self):
+        old=self.shape_mode.currentData();self.shape_mode.blockSignals(True);self.shape_mode.clear()
+        for mode in self.data:self.shape_mode.addItem(mode_label(mode),mode)
+        self.shape_mode.setCurrentIndex(self.shape_mode.findData(old) if old in self.data else 0)
+        self.shape_mode.blockSignals(False)
+    def run_shapes(self):
+        plot=self.shape_plot;table=self.shape_table;note=self.shape_note
+        plot.clear();table.setRowCount(0);note.clear()
+        try:
+            if not self.src:raise ValueError('波结构仅适用于解析计算。请先点击“计算并应用至全部页面”，不要直接使用外部曲线文件。')
+            mode=self.shape_mode.currentData()
+            if mode not in self.data:raise ValueError('请选择有效模态')
+            f=num(self.shape_frequency)
+            if f>self.limit:raise ValueError('输入频率超过当前频率上限')
+            found=list(hits(self.data,f,self.limit,1,mode))
+            if not found:raise ValueError('该模态在所选频率下没有实波数交点')
+            plot.addLine(x=0,pen=pg.mkPen('#8b98a5',style=Qt.PenStyle.DashLine))
+            rows=[];max_traction=0.;max_phase=0.
+            for j,(name,k,cg) in enumerate(found):
+                shape=displacement_shape(self.src[1],self.depth,k,f,mode)
+                z=shape['z_mm']
+                for component,values in shape['components'].items():
+                    label={'Ux':'Ux（面内）','Uz':'Uz（离面）','Uy':'Uy（SH）'}[component]
+                    style=Qt.PenStyle.SolidLine if component!='Uz' else Qt.PenStyle.DashLine
+                    plot.plot(values,z,pen=pg.mkPen(colors[j%len(colors)],width=2,style=style),
+                              name=f'{label} · k = {k:.5g}')
+                cp=tau*1000*f/k if k>1e-12 else inf
+                rows.append((mode,f,k,cp,cg,shape['traction_error']))
+                max_traction=max(max_traction,shape['traction_error']);max_phase=max(max_phase,shape['phase_error'])
+            cols='模态|频率 (MHz)|波数 (rad/mm)|相速度 (m/s)|群速度 (m/s)|自由表面残差'.split('|')
+            table.setColumnCount(len(cols));table.setHorizontalHeaderLabels(cols);table.setRowCount(len(rows))
+            for r,vals in enumerate(rows):
+                for j,x in enumerate(vals):
+                    text=mode_label(x) if j==0 else ('∞' if x==inf else f'{x:.8g}')
+                    table.setItem(r,j,QTableWidgetItem(text))
+            table.resizeColumnsToContents()
+            plot.setTitle(f'{mode_label(mode)} · f = {f:g} MHz · 板厚 {self.depth:g} mm',color='#284465',size='10pt')
+            plot.autoRange();plot.setYRange(-self.depth/2,self.depth/2,padding=0)
+            note.setText(self.source+f'\n共 {len(rows)} 个同频交点，厚度采样 201 点。位移幅值不是 EMAT 实际激励幅值。'
+                         f'\n最大自由表面相对残差 = {max_traction:.3g}；相位实数化残差 = {max_phase:.3g}')
+        except Exception as e:note.setText(error_text(e))
     def warn(self,e):QMessageBox.warning(self,'提示',error_text(e))
     def fill(self,key):
         if key:
@@ -220,6 +285,7 @@ class App(QWidget):
             if locked:self.source+=f' · 文件板厚 {self.depth:g} mm'
             self.status.setText(('解析计算' if analytic else '文件数据') + f'  |  {len(self.data)} 个模态');self.status.setToolTip(self.source)
             self.reset_modes()
+            self.refresh_shape_modes()
             for i,fields in enumerate(self.controls):
                 for key in ('M','N'):
                     if key not in fields:continue
@@ -228,7 +294,7 @@ class App(QWidget):
                     w.setCurrentIndex(w.findData(old) if old in self.data else (min(2,len(self.data)-1) if key=='N' else 0));w.blockSignals(False)
             self.run()
         except Exception as e:
-            self.data={};self.reset_modes();self.status.setText('加载失败')
+            self.data={};self.reset_modes();self.refresh_shape_modes();self.status.setText('加载失败')
             for t,g,n in zip(self.tables,self.plots,self.notes):t.setRowCount(0);g.clear();n.clear()
             self.warn(e)
     def reset_modes(self):
@@ -269,7 +335,9 @@ class App(QWidget):
         self.run()
     def run(self,*args,nearest=False):
         if not self.data:return
-        i=self.tabs.currentIndex();method=self.method[i].currentIndex()
+        i=self.tabs.currentIndex()
+        if i==3:self.run_shapes();return
+        method=self.method[i].currentIndex()
         plot=self.plots[i];table=self.tables[i];note=self.notes[i]
         plot.clear();table.setRowCount(0);note.clear()
         F=self.limit
@@ -392,6 +460,11 @@ if __name__=='__main__':
                             win.lookup.setCurrentIndex(q)
                             assert win.tables[2].rowCount()>0
                     assert '条结果' in win.notes[i].text(),win.notes[i].text()
+        win.tabs.setCurrentIndex(3)
+        for mode in ['A0','S0','SH0']:
+            win.shape_mode.setCurrentText(mode);win.shape_frequency.setText('1.0');win.run_shapes()
+            assert win.shape_table.rowCount()>0,win.shape_note.text()
+            assert len(win.shape_plot.listDataItems())>0
         sys.exit(0)
     win=App();win.show()
     sys.exit(app.exec())
