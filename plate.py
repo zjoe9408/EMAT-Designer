@@ -1,5 +1,6 @@
 """Free homogeneous isotropic plate. k in rad/mm, f in MHz."""
 import numpy as np
+from precision import Branch,adapt
 from math import pi, tau, sqrt, isfinite
 PRESETS={'铝（预置）':[69,.33,2700],'铜（预置）':[110,.34,8960],'钢（预置）':[207,.30,7850]}
 
@@ -26,6 +27,7 @@ def det(K,U,r,s):
     return D*sp*cq+4*a*q*sq*cp
 
 def solve(params,d,F,N=1000,*,cp_max=0):
+    if not isfinite(d) or not isfinite(F) or d<=0 or F<=0:raise ValueError('板厚和频率上限必须为有限正数')
     cl,ct=speeds(*params)
     r=ct/cl
     h=d/2
@@ -34,17 +36,15 @@ def solve(params,d,F,N=1000,*,cp_max=0):
     if not .01<=top<=24:
         raise ValueError('请调整板厚或频率上限，使 π f d / (cT/1000) 在 0.01 至 24 内')
     K=np.linspace(0,1,N+1)**1.25*(1.55*top+2*sqrt(top))
-    k=K/h
     result={}
-    def add(name,u,cg=None):
-        f=u*scale
-        if not np.any(f<=F): return
-        if cg is None: cg=np.gradient(u,K,edge_order=2)*ct
-        end=min(len(u),np.flatnonzero(f<=F)[-1]+2)
-        result[name]=(k[:end],f[:end],cg[:end])
+    def add(name,u):
+        if len(u)<2 or min(u)>top+.001:return
+        end=min(len(u),np.flatnonzero(u<=top+.001)[-1]+2)
+        x,y,v=adapt(name,K[:end],u[:end],r,scale,ct,top)
+        if not np.any(y<=top):return
+        result[name]=Branch((x/h,y*scale,v*ct),name,r,h,ct).boundary(F)
     for n in range(int(top*2/pi)+1):
-        u=np.hypot(K,n*pi/2)
-        add('SH'+str(n),u,ct*K/u if n else np.full_like(K,ct))
+        add('SH'+str(n),np.hypot(K,n*pi/2))
     # At k=0 the two thickness resonance sequences are exact.
     for s in 'AS':
         cuts=[0.]
@@ -60,29 +60,54 @@ def solve(params,d,F,N=1000,*,cp_max=0):
             X=K[start:start+128,None]
             left=np.minimum(.05*X**2,.08*X)
             samples=left+U
-            signs=det(X,samples,r,s)<0
+            values=det(X,samples,r,s)
+            signs=values<0
+            # In the long-wave limit the first A root is quadratic. The
+            # unscaled determinant loses its leading digits at tiny X.
+            if s=='A':signs[X[:,0]<.01,0]=True
             i,j=np.nonzero(signs[:,1:]!=signs[:,:-1])
-            if not len(i): continue
-            rank=np.arange(len(i))-np.repeat(np.flatnonzero(np.r_[True,i[1:]!=i[:-1]]),np.bincount(i)[np.unique(i)])
             lo=samples[i,j]
             hi=samples[i,j+1]
             sign=signs[i,j]
+            # Two neighboring roots can fall inside one scan interval.
+            # Probe an interpolated extremum even when neither end changes sign.
+            a,b,c=values[:,:-2],values[:,1:-1],values[:,2:]
+            ii,jj=np.nonzero((abs(b)<abs(a))&(abs(b)<=abs(c))&
+                             (np.signbit(a)==np.signbit(b))&(np.signbit(c)==np.signbit(b))&
+                             (4*abs(b)<abs(a-2*b+c)))
+            if len(ii):
+                A,B,C=a[ii,jj],b[ii,jj],c[ii,jj]
+                probe=samples[ii,jj+1]+.5*(U[0,1])*(A-C)/(A-2*B+C)
+                extra=(det(X[ii,0],probe,r,s)<0)!=(B<0)
+                row,col,mid=ii[extra],jj[extra],probe[extra]
+                if len(row):
+                    i=np.r_[i,row,row]
+                    lo=np.r_[lo,samples[row,col],mid]
+                    hi=np.r_[hi,mid,samples[row,col+2]]
+                    sign=np.r_[sign,signs[row,col],~signs[row,col]]
+                    order=np.lexsort((lo,i))
+                    i,lo,hi,sign=(v[order] for v in (i,lo,hi,sign))
+            if not len(i):continue
+            rank=np.arange(len(i))-np.repeat(np.flatnonzero(np.r_[True,i[1:]!=i[:-1]]),np.bincount(i)[np.unique(i)])
             for _ in range(39):
                 mid=(lo+hi)*.5
                 same=(det(X[i,0],mid,r,s)<0)==sign
                 lo=np.where(same,mid,lo)
                 hi=np.where(same,hi,mid)
             ok=rank<len(cuts)
+            if s=='A':
+                small=(X[i,0]<.01)&(rank==0)
+                mid[small]=2*sqrt((1-r*r)/3)*X[i[small],0]**2
             grid[rank[ok],i[ok]+start]=mid[ok]
         for n,row in enumerate(grid):
             idx=np.flatnonzero(np.isfinite(row))
-            if len(idx)<3 or np.nanmin(row)>top: continue
+            if len(idx)<3 or np.nanmin(row)>top+.001: continue
             end=idx[-1]+1
             if not np.isfinite(row[:end]).all() or np.max(abs(np.diff(row[:end])))>2.5*np.max(np.diff(K))/r:
                 raise ValueError('检测到近简并模态，无法可靠跟踪。请降低频率上限或调整材料参数。')
-            cg=np.gradient(row[:end],K[:end],edge_order=2)*ct
-            cg[0]=ct*2*sqrt(1-r*r) if n==0 and s=='S' else 0
-            add(s+str(n),row[:end],cg)
+            if row[0]<=top+.001 and np.count_nonzero(np.isclose(cuts,row[0],atol=1e-12,rtol=0))>1:
+                raise ValueError('检测到严格简并的截止频率，无法唯一确定分支斜率。请缩小频段。')
+            add(s+str(n),row[:end])
     first=['A0','SH0','S0','SH1','A1','S1']
     ordered={m:result[m] for m in first+sorted(set(result)-set(first),key=lambda x:result[x][1][0]) if m in result}
     return limit_phase(ordered,cp_max,F)
@@ -101,6 +126,8 @@ def limit_phase(curves,cap,fmax):
         origin=(k==0)&(f==0)
         inside[origin]=c[origin]<=cap
         def edge(i,j):
+            if isinstance(values,Branch):
+                return values.inverse(min(i,j),cap=cap)
             t=diff[i]/(diff[i]-diff[j])
             return a[:,i]+t*(a[:,j]-a[:,i])
         changes=np.flatnonzero(np.diff(np.r_[False,inside,False]))
@@ -113,6 +140,6 @@ def limit_phase(curves,cap,fmax):
                 b=np.column_stack((b,edge(end-1,end)))
             if b.shape[1]<2 or b[1].min()>fmax:continue
             count+=1
-            out[name if count==1 else f'{name} [{count}]']=tuple(b)
+            out[name if count==1 else f'{name} [{count}]']=Branch(b,*values.model) if isinstance(values,Branch) else tuple(b)
     if not out:raise ValueError('当前相速度和频率范围内没有可用曲线，请提高相速度上限。')
     return out

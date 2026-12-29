@@ -1,17 +1,23 @@
 """Round-trip exports, including 2.1 CSV files."""
 from pathlib import Path
 from math import isfinite,tau
-import csv
+import csv,re
+from precision import Branch,partials
 import numpy as np
 from engine import workbook
 
 HEADER=['source','d_mm','mode','f_MHz','k_rad_mm','cp_m_s','cg_m_s']
 def records(data,source,depth,limit):
-    yield HEADER
+    calibrated=all(isinstance(v,Branch) for v in data.values())
+    yield HEADER+(['ct_m_s','ct_over_cl'] if calibrated else [])
     for mode,(k,f,g) in data.items():
+        meta=[]
+        if calibrated:
+            _,r,_,ct=data[mode].model
+            meta=[ct,r]
         for x,y,z in zip(k,f,g):
             if y<=limit:
-                yield [source,depth,mode,float(y),float(x),float(tau*y*1000/x) if x else None,float(z) if isfinite(z) else None]
+                yield [source,depth,mode,float(y),float(x),float(tau*y*1000/x) if x else None,float(z) if isfinite(z) else None]+meta
 
 def save_curves(path,data,source,depth,limit):
     path=Path(path)
@@ -35,6 +41,9 @@ def save_curves(path,data,source,depth,limit):
 def parse(rows,header):
     cols=[header.index(h) for h in ('d_mm','mode','f_MHz','k_rad_mm','cg_m_s')]
     data={};depth=None
+    meta=None
+    indices=[header.index(h) for h in ('ct_m_s','ct_over_cl') if h in header]
+    calibrated=len(indices)==2
     for n,row in enumerate(rows,2):
         if not any(str(x or '').strip() for x in row):continue
         try:
@@ -47,9 +56,37 @@ def parse(rows,header):
             raise ValueError(f'第 {n} 行的板厚、模态、频率、波数或群速度无效') from None
         if depth is not None and d!=depth:raise ValueError(f'第 {n} 行板厚不一致，请每个文件仅保存一种板厚')
         depth=d
+        if calibrated:
+            try:
+                pair=tuple(float(row[i]) for i in indices)
+                if meta is not None and pair!=meta:calibrated=False
+                meta=pair
+            except (IndexError,ValueError,TypeError):calibrated=False
         data.setdefault(m,[]).append((k,f,g))
     if not data:raise ValueError('文件没有有效数据')
-    return {m:np.array(v,dtype=float).T for m,v in data.items()},depth
+    curves={m:np.array(v,dtype=float).T for m,v in data.items()}
+    if calibrated and meta:
+        ct,r=meta
+        if isfinite(ct) and ct>0 and 0<r<1:
+            with np.errstate(all='ignore'):
+                if all(compatible(m,v,depth/2,ct,r) for m,v in curves.items()):
+                    curves={m:Branch(v,m.split()[0],r,depth/2,ct) for m,v in curves.items()}
+    return curves,depth
+
+def compatible(m,values,h,ct,r):
+    # Do not assume arbitrary tables still follow the analytic model.
+    if not re.fullmatch(r'(SH|S|A)[0-9]{1,3}( \[\d+\])?',m):return False
+    k,f,c=values
+    if not np.all(np.diff(k)>0):return False
+    x=k*h
+    u=f*tau*1000*h/ct
+    if not np.all((x<60)&(u<30)&np.isfinite(c)):return False
+    if m.startswith('SH'):
+        ref=np.hypot(x,int(m.split()[0][2:])*np.pi/2)
+        return np.allclose(ref,u,rtol=1e-12,atol=1e-13) and np.allclose(c[u>0],ct*x[u>0]/u[u>0],rtol=1e-9)
+    take=x>0
+    v,dx,du=partials(x[take],u[take],r,m[0])
+    return np.all(abs(v/du)<1e-10) and np.allclose(c[take],-ct*dx/du,atol=1e-4,rtol=1e-8)
 
 def read_curves(path,d,force=False):
     path=Path(path)

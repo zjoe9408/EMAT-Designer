@@ -40,6 +40,10 @@ def workbook(path,d,force=False):
 
 def hits(data,value,F,axis=0,mode=None):
     for name in ([mode] if mode else data):
+        if hasattr(data[name],'crossings'):
+            for out,cg in data[name].crossings(value,axis,F):
+                yield name,out,cg
+            continue
         k,f,c=data[name]
         x,y=(k,f) if axis==0 else (f,k)
         z=x-value

@@ -44,7 +44,7 @@ def checklib(d):
 class App(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle('双波数电磁超声换能器设计工具')
+        self.setWindowTitle('双波数电磁超声换能器设计工具 2.8')
         self.setWindowIcon(QIcon(str(HOME/'EMAT_icon.ico')))
         self.resize(1500,900)
         self.resize(self.size().boundedTo(self.screen().availableGeometry().size()*.93))
@@ -203,7 +203,7 @@ class App(QWidget):
             table.setColumnCount(len(cols));table.setHorizontalHeaderLabels(cols);table.setRowCount(len(rows))
             for r,vals in enumerate(rows):
                 for j,x in enumerate(vals):
-                    text=mode_label(x) if j==0 else ('∞' if x==inf else f'{x:.8g}')
+                    text=mode_label(x) if j==0 else ('∞' if x==inf else f'{x:.11g}')
                     table.setItem(r,j,QTableWidgetItem(text))
             table.resizeColumnsToContents()
             plot.setTitle(f'{mode_label(mode)} · f = {f:g} MHz · 板厚 {self.depth:g} mm',color='#284465',size='10pt')
@@ -283,7 +283,7 @@ class App(QWidget):
             self.d.setReadOnly(locked)
             self.d.setToolTip('板厚来自文件，切换到解析计算后可编辑' if locked else '')
             if locked:self.source+=f' · 文件板厚 {self.depth:g} mm'
-            self.status.setText(('解析计算' if analytic else '文件数据') + f'  |  {len(self.data)} 个模态');self.status.setToolTip(self.source)
+            self.status.setText(('解析计算 · 自适应' if analytic else ('文件 · 解析校正' if hasattr(next(iter(self.data.values())), 'model') else '文件 · 插值')) + f'  |  {len(self.data)} 个模态');self.status.setToolTip(self.source)
             self.reset_modes()
             self.refresh_shape_modes()
             for i,fields in enumerate(self.controls):
@@ -348,7 +348,7 @@ class App(QWidget):
                 rows=[];dots=[];lines=[];active=list(self.data)
                 info='材料：'+self.src[0] if self.src else self.source
                 if self.src:
-                    cl,ct=speeds(*self.src[1]);info+=f'\n纵波声速 = {cl:.3f} m/s\n横波声速 = {ct:.3f} m/s\n瑞利–兰姆方程与水平剪切波'
+                    cl,ct=speeds(*self.src[1]);info+=f'\n纵波声速 = {cl:.3f} m/s\n横波声速 = {ct:.3f} m/s\n自适应加密 · 解析求根 · 隐函数求导'
                 else:info+='\n当前显示文件曲线，请点击计算以应用材料。'
                 direction=self.lookup.currentIndex()
                 if direction<2:
@@ -396,7 +396,7 @@ class App(QWidget):
             table.setRowCount(len(rows))
             for r,vals in enumerate(rows):
                 for j,x in enumerate(vals):
-                    item=QTableWidgetItem(f'{x:.8g}' if isinstance(x,float) and isfinite(x) else ("∞" if x==inf else "—" if isinstance(x,float) else mode_label(x)))
+                    item=QTableWidgetItem(f'{x:.11g}' if isinstance(x,float) and isfinite(x) else ("∞" if x==inf else "—" if isinstance(x,float) else mode_label(x)))
                     if i==2 and j==(0 if direction==2 else 2):item.setForeground(QColor(colors[active.index(vals[j])%len(colors)]))
                     if (i!=2 and j in (1,2)) or (i==2 and direction<2 and j<2):item.setBackground(QColor('#e1efff'))
                     table.setItem(r,j,item)
@@ -431,6 +431,15 @@ if __name__=='__main__':
         assert [line.name() for line in win.plots[2].listDataItems() if line.name()]==['A0','S0']
         assert {win.tables[2].item(r,2).text() for r in range(win.tables[2].rowCount())}=={'A0','S0'}
         win.select_modes(True)
+        win.F.setText('15');win.load(True)
+        win.tabs.setCurrentIndex(3)
+        win.shape_mode.setCurrentText('S1')
+        win.shape_frequency.setText('1.867550')
+        win.run_shapes()
+        assert win.shape_table.rowCount()==2,win.shape_note.text()
+        win.shape_frequency.setText('1.0')
+        win.tabs.setCurrentIndex(2)
+        win.F.setText('3')
         win.cpmax.setText('6000');win.load(True)
         assert all(np.all(tau*1000*f<=6000*k+1e-7) for k,f,c in win.data.values())
         win.method[2].setCurrentIndex(1)
