@@ -2,7 +2,7 @@ import sys,os,json
 from zh import install,localize_plot,mode_label,error_text
 from curve_io import save_curves,read_curves
 from PySide6.QtWidgets import *
-from PySide6.QtCore import Qt,QStandardPaths
+from PySide6.QtCore import Qt,QStandardPaths,QSettings
 from PySide6.QtGui import QIcon,QColor
 import pyqtgraph as pg
 from engine import *
@@ -41,10 +41,31 @@ def checklib(d):
         return result
     return d
 
+def result_item(x):
+    if isinstance(x, (float, np.floating)):
+        if isfinite(x):
+            item=QTableWidgetItem(f'{x:.2f}' if abs(x)>=0.005 else '0.00')
+            item.setToolTip(f'{x:.11g}')
+            return item
+        return QTableWidgetItem('∞' if x==inf else '—')
+    return QTableWidgetItem(mode_label(x))
+
+STYLE="""
+    QWidget {font-family:'Microsoft YaHei UI'; font-size:@size@pt; color:#21344b; background:#f6f7fa}
+    QLineEdit,QComboBox,QTableWidget,QAbstractItemView {background:white;alternate-background-color:#f5f8fc}
+    QLineEdit,QComboBox,QPushButton {padding:5px;border:1px solid #c0cad6;border-radius:3px}
+    QPushButton {background:#edf2f7} QPushButton:hover {background:#e0eaff}
+    QPushButton#primary {background:#1767ab;color:white;padding:10px}
+    QLabel#title {font-size:@title@pt;font-weight:bold;padding:8px}
+    QLabel#note {background:#e9eff5;padding:12px}
+    QTabBar::tab {padding:9px 12px} QTabBar::tab:selected {background:white;border-bottom:3px solid #1767ab}
+    QWidget:disabled {color:#9aa7b4}
+    """
+
 class App(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle('双波数电磁超声换能器设计工具 2.8')
+        self.setWindowTitle('双波数电磁超声换能器设计工具 3.0')
         self.setWindowIcon(QIcon(str(HOME/'EMAT_icon.ico')))
         self.resize(1500,900)
         self.resize(self.size().boundedTo(self.screen().availableGeometry().size()*.93))
@@ -60,7 +81,23 @@ class App(QWidget):
         self.d,self.tol,self.F=map(QLineEdit,['1.5','20','3'])
         self.status=QLabel()
         self.tabs=QTabWidget();box.addWidget(self.tabs)
-        self.tabs.setCornerWidget(self.status,Qt.Corner.TopRightCorner)
+        corner=QWidget()
+        bar=QHBoxLayout(corner)
+        bar.setContentsMargins(4,0,4,0)
+        bar.addWidget(self.status)
+        bar.addSpacing(12)
+        bar.addWidget(QLabel('字号'))
+        self.settings=QSettings(str(STORE.with_name('display.ini')),QSettings.Format.IniFormat)
+        self.font_size=QSpinBox()
+        self.font_size.setRange(8,16)
+        self.font_size.setSuffix(' pt')
+        self.font_size.setKeyboardTracking(False)
+        self.font_size.setToolTip('全局字号，默认 10 磅。修改后自动保存。')
+        try: size=int(self.settings.value('fontSize',10))
+        except (TypeError,ValueError): size=10
+        self.font_size.setValue(size if 8<=size<=16 else 10)
+        bar.addWidget(self.font_size)
+        self.tabs.setCornerWidget(corner,Qt.Corner.TopRightCorner)
         self.tol.setToolTip('同频模态配对允许的最大频差，适用于正向与逆向设计。')
         self.F.setToolTip('所有页面共用的频率上限。')
         self.controls=[];self.plots=[];self.tables=[];self.notes=[];self.method=[];self.forms=[]
@@ -138,16 +175,40 @@ class App(QWidget):
                 self.lookup.currentIndexChanged.connect(self.switch_lookup)
             else:right.addWidget(table)
             table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-            table.setAlternatingRowColors(True);table.horizontalHeader().setStretchLastSection(True)
+            table.setAlternatingRowColors(True);table.horizontalHeader().setResizeContentsPrecision(-1)
             right.setSizes([420,300]);tab.setSizes([390,1050]);tab.setStretchFactor(1,1)
             method.currentIndexChanged.connect(self.change)
         self.build_shape_page()
+        self.apply_size(self.font_size.value(),False)
+        self.font_size.valueChanged.connect(self.apply_size)
         row(box,'可选曲线文件（不参与解析求解）',self.path,button('浏览…',self.browse),button('应用文件',lambda:self.load(False,True)))
         self.tabs.currentChanged.connect(self.run)
         self.tol.editingFinished.connect(self.run)
         for w in [self.d,self.F]:w.editingFinished.connect(lambda:self.load(bool(self.src),reuse=True))
         self.load(True)
         self.tabs.setCurrentIndex(2)
+    def apply_size(self,size,save=True):
+        self.plot_size=f'{size}pt'
+        QApplication.instance().setStyleSheet(STYLE.replace('@size@',str(size)).replace('@title@',str(size+2)))
+        font=self.font()
+        font.setPointSize(size)
+        for plot in [*self.plots,self.shape_plot]:
+            for side in ('bottom','left'):
+                axis=plot.getAxis(side)
+                axis.setStyle(tickFont=font)
+                axis.setLabel(axis.labelText,**{'font-size':self.plot_size})
+            item=plot.plotItem
+            if item.legend is not None:
+                item.legend.setLabelTextSize(self.plot_size)
+            if item.titleLabel.text:
+                plot.setTitle(item.titleLabel.text,color='#284465',size=self.plot_size)
+        for table in [*self.tables,self.shape_table]:
+            table.verticalHeader().setDefaultSectionSize(max(30,table.fontMetrics().height()+10))
+            table.resizeColumnsToContents()
+        if save:
+            self.settings.setValue('fontSize',size)
+            self.settings.sync()
+
     def build_shape_page(self):
         tab=QSplitter();self.tabs.addTab(tab,'波结构')
         scroll=QScrollArea();scroll.setWidgetResizable(True);tab.addWidget(scroll)
@@ -167,7 +228,7 @@ class App(QWidget):
         self.shape_plot.showGrid(x=True,y=True,alpha=.22)
         self.shape_table=QTableWidget();right.addWidget(self.shape_table)
         self.shape_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.shape_table.setAlternatingRowColors(True);self.shape_table.horizontalHeader().setStretchLastSection(True)
+        self.shape_table.setAlternatingRowColors(True);self.shape_table.horizontalHeader().setResizeContentsPrecision(-1)
         right.setSizes([600,220]);tab.setSizes([390,1050]);tab.setStretchFactor(1,1)
         self.shape_frequency.returnPressed.connect(self.run_shapes)
     def refresh_shape_modes(self):
@@ -203,10 +264,9 @@ class App(QWidget):
             table.setColumnCount(len(cols));table.setHorizontalHeaderLabels(cols);table.setRowCount(len(rows))
             for r,vals in enumerate(rows):
                 for j,x in enumerate(vals):
-                    text=mode_label(x) if j==0 else ('∞' if x==inf else f'{x:.11g}')
-                    table.setItem(r,j,QTableWidgetItem(text))
+                    table.setItem(r,j,result_item(x))
             table.resizeColumnsToContents()
-            plot.setTitle(f'{mode_label(mode)} · f = {f:g} MHz · 板厚 {self.depth:g} mm',color='#284465',size='10pt')
+            plot.setTitle(f'{mode_label(mode)} · f = {f:g} MHz · 板厚 {self.depth:g} mm',color='#284465',size=self.plot_size)
             plot.autoRange();plot.setYRange(-self.depth/2,self.depth/2,padding=0)
             note.setText(self.source+f'\n共 {len(rows)} 个同频交点，厚度采样 201 点。位移幅值不是 EMAT 实际激励幅值。'
                          f'\n最大自由表面相对残差 = {max_traction:.3g}；相位实数化残差 = {max_phase:.3g}')
@@ -353,13 +413,14 @@ class App(QWidget):
                 direction=self.lookup.currentIndex()
                 if direction<2:
                     try:
-                        head,rows,points,_,_,summary=query(shown,F,0,2,direction,{'list':self.entry.text()})
+                        _,rows,points,_,_,summary=query(shown,F,0,2,direction,{'list':self.entry.text()})
                         info+='\n'+summary
                         dots=[(f,(k,rec[3],rec[4])[method]) for (f,k),rec in zip(points,rows)
                               if isfinite(rec[method+2] if method else k) ]
                     except ValueError as e:
-                        head='线圈空间周期 (mm)|模态频率 (MHz)|模态|相速度 (m/s)|群速度 (m/s)'
                         rows=[];info+='\n'+error_text(e)
+                    head='线圈空间周期 (mm)|波数 (rad/mm)|模态频率 (MHz)|模态|相速度 (m/s)|群速度 (m/s)'
+                    rows=[(period,k,f,m,cp,cg) for (period,f,m,cp,cg),(_,k) in zip(rows,points)] if rows else []
                 elif direction==2:
                     for m,(k,f,c) in shown.items():
                         ok=f<=F
@@ -375,8 +436,8 @@ class App(QWidget):
                 head,rows,dots,lines,active,info=query(self.data,F,num(self.tol,True),i,method,v,nearest)
             if i==2 and not shown:info='未选择模态，请勾选需要显示的模态。'
             note.setText(info+f'\n共 {len(rows)} 条结果')
-            plot.setLabel('left',methods[2][method if i==2 else 0])
-            plot.setTitle(self.source if shown else '请勾选要显示的模态',color='#284465',size='10pt')
+            plot.setLabel('left',methods[2][method if i==2 else 0],**{'font-size':self.plot_size})
+            plot.setTitle(self.source if shown else '请勾选要显示的模态',color='#284465',size=self.plot_size)
             for j,(m,(k,f,c)) in enumerate(shown.items()):
                 ok=f<=F;y=k
                 if i==2 and method:
@@ -396,9 +457,9 @@ class App(QWidget):
             table.setRowCount(len(rows))
             for r,vals in enumerate(rows):
                 for j,x in enumerate(vals):
-                    item=QTableWidgetItem(f'{x:.11g}' if isinstance(x,float) and isfinite(x) else ("∞" if x==inf else "—" if isinstance(x,float) else mode_label(x)))
-                    if i==2 and j==(0 if direction==2 else 2):item.setForeground(QColor(colors[active.index(vals[j])%len(colors)]))
-                    if (i!=2 and j in (1,2)) or (i==2 and direction<2 and j<2):item.setBackground(QColor('#e1efff'))
+                    item=result_item(x)
+                    if i==2 and j==(0 if direction==2 else 3):item.setForeground(QColor(colors[active.index(vals[j])%len(colors)]))
+                    if (i==0 and j in ((3,6) if method else (1,2))) or (i==1 and j in (1,2,3,4)) or (i==2 and direction<2 and j<3):item.setBackground(QColor('#e1efff'))
                     table.setItem(r,j,item)
             table.resizeColumnsToContents()
             if i==2 and method==1 and self.src and self.applied_cp:
@@ -407,17 +468,6 @@ class App(QWidget):
 if __name__=='__main__':
     app=QApplication(sys.argv);install(app)
     app.setStyle('Fusion')
-    app.setStyleSheet("""
-    QWidget {font-family:'Microsoft YaHei UI'; font-size:10pt; color:#21344b; background:#f6f7fa}
-    QLineEdit,QComboBox,QTableWidget,QAbstractItemView {background:white;alternate-background-color:#f5f8fc}
-    QLineEdit,QComboBox,QPushButton {padding:5px;border:1px solid #c0cad6;border-radius:3px}
-    QPushButton {background:#edf2f7} QPushButton:hover {background:#e0eaff}
-    QPushButton#primary {background:#1767ab;color:white;padding:10px}
-    QLabel#title {font-size:12pt;font-weight:bold;padding:8px}
-    QLabel#note {background:#e9eff5;padding:12px}
-    QTabBar::tab {padding:9px 12px} QTabBar::tab:selected {background:white;border-bottom:3px solid #1767ab}
-    QWidget:disabled {color:#9aa7b4}
-    """)
     if '--check' in sys.argv:
         def fail(self,e):raise e
         App.warn=fail
@@ -429,7 +479,7 @@ if __name__=='__main__':
         assert not win.plots[2].listDataItems() and not win.tables[2].rowCount()
         for m in ['A0','S0']:win.checks[m].click()
         assert [line.name() for line in win.plots[2].listDataItems() if line.name()]==['A0','S0']
-        assert {win.tables[2].item(r,2).text() for r in range(win.tables[2].rowCount())}=={'A0','S0'}
+        assert {win.tables[2].item(r,3).text() for r in range(win.tables[2].rowCount())}=={'A0','S0'}
         win.select_modes(True)
         win.F.setText('15');win.load(True)
         win.tabs.setCurrentIndex(3)

@@ -14,10 +14,27 @@ with tempfile.TemporaryDirectory() as tmp:
     w.path.setText('nonexistent.xlsx')
     w.load(True)
     assert w.src and w.tables[2].rowCount()>0
+    for method,v in [(0,dict(B=4,J=4,M='A0')),(1,dict(B=10,J=4,M=None))]:
+        head,rows,*_=query(w.data,3,20,0,method,v,True)
+        assert rows and all(len(r)==len(head.split('|')) for r in rows)
+        if method:
+            assert all(np.allclose([r[3],r[6]],[tau*.35,tau*.15]) for r in rows)
+        else:
+            assert rows[-1][1]==0 and rows[-1][2]==inf
+    for method,v in [(0,dict(f=1,M='A0',N='S0')),(1,dict(x=4,y=4))]:
+        head,rows,*_=query(w.data,3,20,1,method,v)
+        assert rows
+        for r in rows:
+            assert len(r)==len(head.split('|'))
+            assert all(np.isclose(r[j-1]*r[j],tau) if r[j] else r[j-1]==inf for j in (2,4,8,11))
+            assert np.allclose(sorted([r[8],r[11]]),[abs(r[2]-r[4]),r[2]+r[4]])
     w.entry.setText('4');w.run()
-    assert all(w.tables[2].item(i,0).text()=='4' for i in range(w.tables[2].rowCount()))
+    assert all(w.tables[2].item(i,0).text()=='4.00' for i in range(w.tables[2].rowCount()))
     w.lookup.setCurrentIndex(1);w.entry.setText('1.4');w.run()
-    assert all(w.tables[2].item(i,1).text()=='1.4' for i in range(w.tables[2].rowCount()))
+    assert w.tables[2].horizontalHeaderItem(1).text()=='波数 (rad/mm)'
+    assert w.tables[2].rowCount()>0
+    assert all(abs(float(w.tables[2].item(i,0).toolTip())*float(w.tables[2].item(i,1).toolTip())-6.283185307179586)<1e-8 for i in range(w.tables[2].rowCount()))
+    assert all(w.tables[2].item(i,2).text()=='1.40' for i in range(w.tables[2].rowCount()))
     w.lookup.setCurrentIndex(0)
     assert w.entry.text()=='4'
     w.controls[2]['name'].setText('Sample')
@@ -30,7 +47,7 @@ with tempfile.TemporaryDirectory() as tmp:
         w.load(False)
         for key,x in workbook(p,d,True).items():
             assert np.allclose(x,w.data[key],equal_nan=True)
-        f=[r[2] for r in query(w.data,3,20,0,0,dict(B=10,J=4,M='A0'))[1]]
+        f=[r[3] for r in query(w.data,3,20,0,0,dict(B=10,J=4,M='A0'))[1]]
         assert np.allclose(f,[.85877998876,.25308471305] if d==1.5 else [.92551094849,.29992631714])
         for name in [None,*PRESETS]:
             if name:

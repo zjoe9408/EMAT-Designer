@@ -13,7 +13,7 @@ for analytic in (True,False):
         for direction in range(3):
             w.lookup.setCurrentIndex(direction)
             t=w.tables[2]
-            assert {t.item(r,0 if direction==2 else 2).text() for r in range(t.rowCount())}=={'A0','S0'}
+            assert {t.item(r,0 if direction==2 else 3).text() for r in range(t.rowCount())}=={'A0','S0'}
             assert {line.name() for line in w.plots[2].listDataItems() if line.name()}=={'A0','S0'}
             assert len(w.plots[2].plotItem.legend.items)==2
     w.load(analytic)

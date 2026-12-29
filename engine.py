@@ -73,8 +73,9 @@ def query(data,F,tol,page,method,v,nearest=False):
     def pairs(a,b):
         return sorted([(abs(f-g)*1000,(f+g)/2,m,f,n,g) for m,f,_ in at(a) for n,g,_ in at(b)],key=lambda p:p[0])
     def design(f,m,a,n,b):
-        x,y=wave((a+b)/2),wave(abs(a-b)/2)
-        rows.extend([(f,x,y,'磁体波数较大',m,wave(a),n,wave(b)),(f,y,x,'线圈波数较大',m,wave(a),n,wave(b))])
+        x,y=(a+b)/2,abs(a-b)/2
+        for kb,kj,label in [(x,y,'磁体波数较大'),(y,x,'线圈波数较大')]:
+            rows.append((f,wave(kb),kb,wave(kj),kj,label,m,wave(a),a,n,wave(b),b))
         active.extend([m,n]);dots.extend([(f,a),(f,b)])
     if page==0:
         B,J=tau/v['B'],tau/v['J']
@@ -83,24 +84,24 @@ def query(data,F,tol,page,method,v,nearest=False):
         info=f'kB = {B:.6g}    kJ = {J:.6g}\nkΣ = {a:.6g}    kΔ = {b:.6g} rad/mm\nλΣ = {wave(a):.6g}    λΔ = {wave(b):.6g} mm\n'
         m=v['M']
     if page==0 and not method:
-        head='分量|波长 (mm)|频率 (MHz)|模态或状态'
+        head='分量|波数 (rad/mm)|波长 (mm)|频率 (MHz)|模态或状态'
         active=[m]
         for name,k in zip(['和波数','差波数'],lines):
             a0=[f for _,f,_ in at(k,m) if f>0] if k>1e-10 else []
-            if not a0: rows.append((name,wave(k) if k>1e-10 else inf,'—','无交点' if k>1e-10 else '零波数，无有限波长'))
+            if not a0: rows.append((name,k,wave(k) if k>1e-10 else inf,'—','无交点' if k>1e-10 else '零波数，无有限波长'))
             for f in a0:
-                rows.append((name,wave(k),f,m)); dots.append((f,k))
+                rows.append((name,k,wave(k),f,m)); dots.append((f,k))
         info+='和、差波数对应的频率分别求解'
     elif page==0:
-        head='状态|平均频率 (MHz)|和波数模态|频率 fΣ (MHz)|差波数模态|频率 fΔ (MHz)|频差 (kHz)'
+        head='状态|平均频率 (MHz)|和波数模态|和波数 (rad/mm)|频率 fΣ (MHz)|差波数模态|差波数 (rad/mm)|频率 fΔ (MHz)|频差 (kHz)'
         ps=pairs(a,b)
         if ps:info+=f'最小频差 = {ps[0][0]:.6g} kHz'
         for e,f,u,g,w,h in ps[:20] if nearest else ps:
             if e<=tol or nearest:
-                rows.append(('符合容差' if e<=tol else '超出容差',f,u,g,w,h,e))
+                rows.append(('符合容差' if e<=tol else '超出容差',f,u,a,g,w,b,h,e))
                 if len(rows)<=10:dots.extend([(g,a),(h,b)])
     elif page==1:
-        head='共同频率 (MHz)|磁体周期 (mm)|线圈周期 (mm)|波数分配|模态 1|波长 1 (mm)|模态 2|波长 2 (mm)'
+        head='共同频率 (MHz)|磁体周期 (mm)|磁体波数 (rad/mm)|线圈周期 (mm)|线圈波数 (rad/mm)|波数分配|模态 1|波长 1 (mm)|波数 1 (rad/mm)|模态 2|波长 2 (mm)|波数 2 (rad/mm)'
         if not method:
             f=v['f']
             for i,(m,a,_) in enumerate(freq(f,v['M'])):

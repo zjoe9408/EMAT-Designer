@@ -15,9 +15,9 @@ def pack(name,files,base):
     with zipfile.ZipFile(root/name) as z:assert z.testzip() is None
     print(name,(root/name).stat().st_size)
     return hashlib.sha256((root/name).read_bytes()).hexdigest()+'  '+name+'\n'
-win='EMAT-2.8-Windows-x64.zip'
-s=pack(win,target.rglob('*'),root)+pack('EMAT-2.8-Source.zip',sources,'.')
-(root/'SHA256-2.8.txt').write_text(s)
+win='EMAT-3.0-Windows-x64.zip'
+s=pack(win,target.rglob('*'),root)+pack('EMAT-3.0-Source.zip',sources,'.')
+(root/'SHA256-3.0.txt').write_text(s)
 with tempfile.TemporaryDirectory(prefix='EMAT 测试 ') as tmp:
     with zipfile.ZipFile(root/win) as z:z.extractall(tmp)
     env=dict(os.environ,PATH=os.environ['SystemRoot']+'\\System32',APPDATA=tmp)
